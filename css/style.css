@@ -285,6 +285,12 @@ input::placeholder { color: #8a8076; }
     text-transform: uppercase;
     color: var(--ink-soft);
 }
+.btn-share { min-height: 40px; padding: 0 14px; font-size: 1rem; }
+.btn-share svg { width: 18px; height: 18px; }
+.btn-share.is-done { background: var(--ink); color: var(--paper); }
+.theater .btn-share { background: transparent; color: #e9e1d0; border-color: #6b6255; box-shadow: none; }
+.theater .btn-share.is-done { background: #e9e1d0; color: var(--ink); }
+
 .error { margin: 4px 2px 0; color: var(--red); font-weight: 600; }
 .error:empty { display: none; }
 
