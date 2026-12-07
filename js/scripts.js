@@ -1013,7 +1013,10 @@ document.addEventListener("DOMContentLoaded", () => {
         e.preventDefault();
         start();
     });
-    $id("filterForm").addEventListener("input", updateFilterSummary);
+    $id("filterForm").addEventListener("input", () => {
+        updateFilterSummary();
+        syncUrl();
+    });
     $id("filterForm").addEventListener("change", (e) => {
         // A genre can't be both wanted and hidden: checking one side clears the other
         const t = e.target;
