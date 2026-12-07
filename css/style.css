@@ -589,7 +589,8 @@ select {
 }
 .more-filters[open] > summary::before { content: "–"; }
 .more-count { color: var(--red); letter-spacing: 0.04em; }
-.more-filters fieldset:last-child { border-bottom: 0; }
+.more-body > fieldset:last-child { border-bottom: 0; }
+
 
 .switch { display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600; }
 .switch input { width: 22px; height: 22px; margin: 0; accent-color: var(--red); flex-shrink: 0; }
@@ -718,4 +719,26 @@ html.theater { color-scheme: dark; }
 
 @media (prefers-reduced-motion: reduce) {
     body, .theater .topbar { transition: none; }
+}
+
+/* Wide screens: a wider sidebar with the filters in two columns, so the
+   whole panel fits without a long scroll */
+@media (min-width: 1500px) {
+    .layout {
+        max-width: 1680px;
+        grid-template-columns: minmax(0, 1fr) 640px;
+    }
+    .filter-form,
+    .more-body {
+        columns: 2;
+        column-gap: 32px;
+    }
+    .filter-form fieldset { break-inside: avoid; }
+    .more-filters,
+    .filter-actions { column-span: all; }
+    .more-filters { margin-top: 0; }
+    /* every fieldset keeps its divider in columns, since any one can land at a column's foot */
+    .more-body > fieldset:last-child { border-bottom: 2px dashed rgba(22, 18, 15, 0.25); }
+    .filter-actions { display: flex; gap: 12px; }
+    .filter-actions .btn { flex: 1; }
 }
