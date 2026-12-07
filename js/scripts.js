@@ -647,6 +647,8 @@ async function start() {
     const sharedPlaying = Boolean(shared && state.mode === "single" && state.playing && current && current.id === shared.id);
     const run = ++state.run;
     state.shared = false;
+    state.startedFromShare = Boolean(shared);
+    state.endedWhileLoading = false;
     state.mode = "running";
     state.appliedKey = filterKey(f);
     state.queue = [];
@@ -669,13 +671,31 @@ async function start() {
             return;
         }
         track("trailers_found", { movie_count: movies.length });
-        state.queue = shared
-            ? [shared, ...shuffle(movies.filter((m) => m.id !== shared.id))]
-            : shuffle(movies);
+        const rest = shared ? shuffle(movies.filter((m) => m.id !== shared.id)) : shuffle(movies);
         state.index = 0;
         state.misses = 0;
+        if (shared && rest.length === 0) {
+            // Nothing else matches: play just the shared trailer, then stop, instead of looping it
+            state.mode = "single";
+            state.shared = true;
+            state.queue = [shared];
+            updateButtons();
+            setError(f.skipSeen
+                ? "No other unwatched trailers match these filters."
+                : "No other movies match these filters.");
+            if (sharedPlaying && !state.endedWhileLoading) {
+                setStatus("Shared trailer");
+            } else {
+                playCurrent();
+            }
+            return;
+        }
+        state.queue = shared ? [shared, ...rest] : rest;
         updateButtons();
-        if (sharedPlaying) {
+        if (sharedPlaying && state.endedWhileLoading) {
+            state.index = 1; // it finished while the list loaded: go straight to the next one
+            playCurrent();
+        } else if (sharedPlaying) {
             if (state.watched === 0) state.watched = 1;
             setStatus(`Trailer 1 of ${state.queue.length}`);
             syncUrl();
@@ -694,6 +714,7 @@ function stop(message) {
     if (state.mode === "running" && typeof message !== "string") {
         track("trailers_stop", { trailers_watched: state.watched || 0 });
     }
+    if (state.shared && state.playing) state.sharedMovie = null; // they've seen it
     state.run++;
     state.mode = "idle";
     state.appliedKey = null;
@@ -790,10 +811,11 @@ function onTrailerPlaying() {
         track("trailer_play", {
             movie_title: movie && movie.title,
             movie_id: movie && movie.id,
-            source: state.mode === "single" ? "search" : "filters",
+            source: state.shared || (state.index === 0 && state.startedFromShare) ? "shared" : (state.mode === "single" ? "search" : "filters"),
             trailer_number: state.mode === "running" ? state.watched : undefined,
             theater: isTheater() ? "on" : "off",
         });
+        state.startedFromShare = false; // only the first trailer of the run came from the link
     }
     state.playing = true;
 }
@@ -803,7 +825,9 @@ function onTrailerEnded() {
     const movie = state.queue[state.index];
     track("trailer_complete", { movie_title: movie && movie.title, movie_id: movie && movie.id });
     state.misses = 0;
-    if (state.mode === "running") {
+    if (state.mode === "running" && state.queue.length === 0) {
+        state.endedWhileLoading = true; // the shared trailer ended while Start was still loading
+    } else if (state.mode === "running") {
         step(1);
     } else if (state.mode === "single") {
         state.sharedMovie = null; // watched it already; Start shouldn't replay it
