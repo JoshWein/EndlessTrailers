@@ -736,7 +736,7 @@ html.theater { color-scheme: dark; }
     .filter-form fieldset { break-inside: avoid; }
     .more-filters,
     .filter-actions { column-span: all; }
-    .more-filters { margin-top: 0; }
+    .more-filters { margin-top: 0; border-bottom: 0; }
     /* every fieldset keeps its divider in columns, since any one can land at a column's foot */
     .more-body > fieldset:last-child { border-bottom: 2px dashed rgba(22, 18, 15, 0.25); }
     .filter-actions { display: flex; gap: 12px; }
