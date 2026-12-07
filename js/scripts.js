@@ -429,8 +429,9 @@ async function playSharedMovie(id) {
         state.index = 0;
         state.misses = 0;
         state.shared = true;
+        state.sharedMovie = movie;
         updateButtons();
-        playCurrent();
+        playCurrent({ cue: true });
     } catch (err) {
         if (run !== state.run) return;
         console.error(err);
@@ -638,6 +639,12 @@ function clearSeen() {
 async function start() {
     const f = readFilters();
     saveFilters();
+    // A shared trailer goes first, then the shared filters carry on from it.
+    // If it's already playing (they pressed play on the video itself), leave it running.
+    const shared = state.sharedMovie;
+    state.sharedMovie = null;
+    const current = state.queue[state.index];
+    const sharedPlaying = Boolean(shared && state.mode === "single" && state.playing && current && current.id === shared.id);
     const run = ++state.run;
     state.shared = false;
     state.mode = "running";
@@ -653,7 +660,7 @@ async function start() {
     try {
         const movies = await discoverMovies(f);
         if (run !== state.run) return;
-        if (movies.length === 0) {
+        if (movies.length === 0 && !shared) {
             track("trailers_no_results", filterParams(f));
             $id("filterPanel").open = true; // phones folded it away on Start; they'll need it now
             stop(f.skipSeen
@@ -662,11 +669,19 @@ async function start() {
             return;
         }
         track("trailers_found", { movie_count: movies.length });
-        state.queue = shuffle(movies);
+        state.queue = shared
+            ? [shared, ...shuffle(movies.filter((m) => m.id !== shared.id))]
+            : shuffle(movies);
         state.index = 0;
         state.misses = 0;
         updateButtons();
-        playCurrent();
+        if (sharedPlaying) {
+            if (state.watched === 0) state.watched = 1;
+            setStatus(`Trailer 1 of ${state.queue.length}`);
+            syncUrl();
+        } else {
+            playCurrent();
+        }
     } catch (err) {
         if (run !== state.run) return;
         console.error(err);
@@ -726,7 +741,7 @@ function step(delta) {
     playCurrent();
 }
 
-async function playCurrent() {
+async function playCurrent({ cue = false } = {}) {
     const run = state.run;
     const play = ++state.play;
     state.playing = false;
@@ -747,6 +762,11 @@ async function playCurrent() {
     }
     $id("screenIdle").hidden = true;
     state.videoId = videoId;
+    if (cue) {
+        cueVideoId(videoId);
+        setStatus("Shared trailer. Press Start to watch it, then keep going");
+        return;
+    }
     playVideoId(videoId);
     // Phones can block autoplay; if nothing starts, say how to get it going
     setTimeout(() => {
@@ -786,6 +806,7 @@ function onTrailerEnded() {
     if (state.mode === "running") {
         step(1);
     } else if (state.mode === "single") {
+        state.sharedMovie = null; // watched it already; Start shouldn't replay it
         state.mode = "idle";
         state.queue = [];
         setStatus("Done. Press Start for more.");
@@ -949,6 +970,7 @@ async function searchSubmit() {
         }
         state.run++;
         state.shared = false;
+        state.sharedMovie = null;
         state.mode = "single";
         state.appliedKey = null;
         state.queue = [response.results[0]];

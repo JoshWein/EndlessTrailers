@@ -6,6 +6,7 @@ let g_youtubeSearchReady = false;
 let player = null;
 let g_playerReady = false;
 let g_pendingVideoId = null;
+let g_pendingCue = false;
 
 let g_youtubeKey = null;
 let g_gapiLoaded = false;
@@ -77,7 +78,11 @@ function onYouTubeIframeAPIReady() {
 function onPlayerReady() {
     g_playerReady = true;
     if (g_pendingVideoId) {
-        player.loadVideoById(g_pendingVideoId);
+        if (g_pendingCue) {
+            player.cueVideoById(g_pendingVideoId);
+        } else {
+            player.loadVideoById(g_pendingVideoId);
+        }
         g_pendingVideoId = null;
     }
 }
@@ -87,6 +92,18 @@ function playVideoId(videoId) {
         player.loadVideoById(videoId);
     } else {
         g_pendingVideoId = videoId;
+        g_pendingCue = false;
+    }
+}
+
+// Loads the video paused. Browsers block autoplay with sound until the visitor
+// has clicked something, so a shared link waits for Start (or the video's own play).
+function cueVideoId(videoId) {
+    if (g_playerReady) {
+        player.cueVideoById(videoId);
+    } else {
+        g_pendingVideoId = videoId;
+        g_pendingCue = true;
     }
 }
 
