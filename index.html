@@ -13,6 +13,12 @@
 	</script>
 	<meta name="theme-color" content="#16120f">
 	<meta name="description" content="Pick genres, ratings and actors, press Start, and watch movie trailers back to back.">
+	<meta property="og:type" content="website">
+	<meta property="og:site_name" content="Endless Trailers">
+	<meta property="og:title" content="Endless Trailers">
+	<meta property="og:description" content="Pick genres, ratings and actors, press Start, and watch movie trailers back to back.">
+	<meta property="og:image" content="https://endlesstrailers.web.app/img/apple-touch-icon.png">
+	<meta name="twitter:card" content="summary">
 	<title>Endless Trailers</title>
 	<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
 	<link rel="icon" href="img/favicon-32.png" sizes="32x32" type="image/png">
@@ -23,7 +29,7 @@
 		try { if (localStorage.getItem("endlessTrailers.theater") === "1") document.documentElement.classList.add("theater"); } catch (e) {}
 	</script>
 	<!-- Bump ?v= on every release so phones don't keep stale CSS/JS from cache -->
-	<link href="css/style.css?v=9" rel="stylesheet">
+	<link href="css/style.css?v=10" rel="stylesheet">
 </head>
 <body>
 	<header class="topbar">
@@ -68,6 +74,10 @@
 			</div>
 			<div class="status-row">
 				<p class="status" id="status" role="status" aria-live="polite">Loading genres…</p>
+				<button class="btn btn-ghost btn-share" id="shareBtn" type="button" title="Share a link to these filters and this trailer">
+					<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 16a3 3 0 0 0-2.2 1l-7-4a3 3 0 0 0 0-2l7-4A3 3 0 1 0 15 5l-7 4a3 3 0 1 0 0 6l7 4a3 3 0 1 0 3-3z"/></svg>
+					<span id="shareLabel">Share</span>
+				</button>
 			</div>
 			<p class="error" id="err" role="alert"></p>
 
@@ -474,8 +484,8 @@
 		Movie data from <a href="https://www.themoviedb.org/">The Movie DB</a>. Made by <a href="https://www.joshwein.xyz">Josh Wein</a>.
 	</footer>
 
-	<script src="js/ytapi.js?v=9"></script>
-	<script src="js/scripts.js?v=9"></script>
+	<script src="js/ytapi.js?v=10"></script>
+	<script src="js/scripts.js?v=10"></script>
 	<!-- YouTube and Google scripts load async so a slow phone network can't hold up the buttons -->
 	<script async src="https://apis.google.com/js/client.js?onload=onGapiLoad"></script>
 	<script async src="https://www.youtube.com/iframe_api"></script>

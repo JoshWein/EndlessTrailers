@@ -86,7 +86,12 @@ async function initialSetup() {
     updateSeenCount();
     updateFilterSummary();
     $id("startBtn").disabled = false;
-    setStatus("Ready. Press Start.");
+    const sharedMovie = movieIdFromUrl();
+    if (sharedMovie) {
+        playSharedMovie(sharedMovie);
+    } else {
+        setStatus(filtersFromUrl() ? "Shared filters loaded. Press Start." : "Ready. Press Start.");
+    }
 }
 
 const g_genreNames = {};
@@ -264,14 +269,27 @@ function saveFilters() {
     }
 }
 
-function restoreFilters() {
-    let saved = null;
+function savedFilters() {
     try {
-        saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+        return JSON.parse(localStorage.getItem(STORAGE_KEY));
     } catch (err) {
-        return;
+        return null;
     }
-    if (!saved) return;
+}
+
+// Filters from a shared link win over this browser's saved ones.
+// "Skip trailers I've already watched" is personal, so it always comes from here.
+function restoreFilters() {
+    const saved = savedFilters();
+    const shared = filtersFromUrl();
+    if (shared) {
+        applyFilters({ ...shared, skipSeen: Boolean(saved && saved.skipSeen) });
+    } else if (saved) {
+        applyFilters(saved);
+    }
+}
+
+function applyFilters(saved) {
     const form = $id("filterForm");
     const setChecked = (name, values) => {
         form.querySelectorAll(`input[name="${name}"]`).forEach((input) => {
@@ -303,6 +321,173 @@ function resetFilters() {
     // form.reset() restores the HTML defaults, which is what we want
     updateFilterSummary();
     saveFilters();
+    syncUrl();
+}
+
+/* ---------- Shareable links ---------- */
+
+// ?list=top&genres=28,35&match=all&mpaa=PG-13,R&rating=7&from=1990&to=1999&on=8,1899
+//  &hide=27&length=lt120&lang=ko&actors=Tom Hanks&directors=Bong Joon Ho&movie=550
+const URL_KEYS = ["list", "genres", "match", "mpaa", "rating", "from", "to", "on", "hide",
+    "length", "lang", "actors", "directors"];
+
+function filtersToQuery(f) {
+    const pairs = [["list", f.list]];
+    const add = (key, value) => {
+        if (value !== undefined && value !== null && value !== "" && !(Array.isArray(value) && value.length === 0)) {
+            pairs.push([key, Array.isArray(value) ? value.join(",") : String(value)]);
+        }
+    };
+    add("genres", f.genres);
+    if (f.genres.length > 1 && f.genreMode !== "any") add("match", f.genreMode);
+    add("mpaa", f.mpaa);
+    if (f.minRating > 0) add("rating", f.minRating);
+    add("from", f.yearFrom);
+    add("to", f.yearTo);
+    add("on", f.providers);
+    add("hide", f.excluded);
+    add("length", f.runtime);
+    add("lang", f.language);
+    add("actors", f.actors);
+    add("directors", f.directors);
+    return pairs;
+}
+
+// Commas and spaces stay readable in the address bar
+function encodePart(value) {
+    return encodeURIComponent(value).replace(/%2C/gi, ",").replace(/%20/g, "+");
+}
+
+function buildQuery(pairs) {
+    return pairs.map(([k, v]) => `${k}=${encodePart(v)}`).join("&");
+}
+
+function filtersFromUrl() {
+    const params = new URLSearchParams(location.search);
+    if (!URL_KEYS.some((key) => params.has(key))) return null;
+    const list = (key) => (params.get(key) || "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 40);
+    const text = (key) => (params.get(key) || "").slice(0, 300);
+    return {
+        list: params.get("list") || "popular",
+        genres: list("genres"),
+        genreMode: params.get("match") === "all" ? "all" : "any",
+        mpaa: list("mpaa"),
+        minRating: Math.min(10, Math.max(0, Number(params.get("rating")) || 0)),
+        yearFrom: text("from"),
+        yearTo: text("to"),
+        providers: list("on"),
+        excluded: list("hide"),
+        runtime: text("length"),
+        language: text("lang"),
+        actors: splitNames(text("actors")),
+        directors: splitNames(text("directors")),
+    };
+}
+
+function movieIdFromUrl() {
+    const id = new URLSearchParams(location.search).get("movie");
+    return id && /^\d{1,9}$/.test(id) ? id : null;
+}
+
+function currentMovie() {
+    return state.mode !== "idle" ? state.queue[state.index] : null;
+}
+
+// Keeps the address bar in step with the filters and the trailer on screen,
+// so copying it (or pressing Share) gives a link that opens the same thing.
+function shareUrl() {
+    const pairs = filtersToQuery(readFilters());
+    const movie = currentMovie();
+    if (movie && movie.id) pairs.push(["movie", movie.id]);
+    return `${location.origin}${location.pathname}?${buildQuery(pairs)}`;
+}
+
+function syncUrl() {
+    const url = shareUrl();
+    if (url !== location.href) {
+        try {
+            history.replaceState(null, "", url);
+        } catch (err) {
+            // some embedded browsers refuse; the Share button still works
+        }
+    }
+    const movie = currentMovie();
+    document.title = movie && movie.title ? `${movie.title} trailer · Endless Trailers` : "Endless Trailers";
+}
+
+async function playSharedMovie(id) {
+    const run = state.run;
+    setStatus("Loading shared trailer…");
+    try {
+        const movie = await tmdb(`/movie/${id}`, { language: "en-US" });
+        if (run !== state.run) return; // Start or a search won the race
+        track("shared_link_opened", { movie_id: movie.id, movie_title: movie.title });
+        state.run++;
+        state.mode = "single";
+        state.appliedKey = null;
+        state.queue = [movie];
+        state.index = 0;
+        state.misses = 0;
+        state.shared = true;
+        updateButtons();
+        playCurrent();
+    } catch (err) {
+        if (run !== state.run) return;
+        console.error(err);
+        setError("Couldn't find the shared movie. Press Start for more trailers.");
+        setStatus("Ready. Press Start.");
+    }
+}
+
+async function share() {
+    syncUrl();
+    const url = shareUrl();
+    const movie = currentMovie();
+    const title = movie ? `${movie.title} trailer` : "Endless Trailers";
+    const text = movie ? `Watch the ${movie.title} trailer on Endless Trailers` : `Endless Trailers: ${describeFilters(readFilters())}`;
+    // Phones get the system share sheet; desktops copy the link
+    if (navigator.share && window.matchMedia("(pointer: coarse)").matches) {
+        try {
+            await navigator.share({ title, text, url });
+            track("share", { method: "share_sheet", content_type: movie ? "trailer" : "filters" });
+        } catch (err) {
+            // dismissed the sheet: nothing to do
+        }
+        return;
+    }
+    const copied = await copyText(url);
+    track("share", { method: copied ? "copy" : "copy_failed", content_type: movie ? "trailer" : "filters" });
+    const btn = $id("shareBtn");
+    $id("shareLabel").textContent = copied ? "Link copied" : "Copy the address bar";
+    btn.classList.toggle("is-done", copied);
+    clearTimeout(share.timer);
+    share.timer = setTimeout(() => {
+        $id("shareLabel").textContent = "Share";
+        btn.classList.remove("is-done");
+    }, 2200);
+}
+
+async function copyText(text) {
+    try {
+        await navigator.clipboard.writeText(text);
+        return true;
+    } catch (err) {
+        // older browsers, or no permission: fall back to a hidden text box
+        const box = document.createElement("textarea");
+        box.value = text;
+        box.setAttribute("readonly", "");
+        box.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+        document.body.appendChild(box);
+        box.select();
+        let ok = false;
+        try {
+            ok = document.execCommand("copy");
+        } catch (e) {
+            ok = false;
+        }
+        box.remove();
+        return ok;
+    }
 }
 
 function isoDate(offsetDays) {
@@ -454,6 +639,7 @@ async function start() {
     const f = readFilters();
     saveFilters();
     const run = ++state.run;
+    state.shared = false;
     state.mode = "running";
     state.appliedKey = filterKey(f);
     state.queue = [];
@@ -501,6 +687,7 @@ function stop(message) {
     setError(typeof message === "string" ? message : "");
     setStatus("Stopped. Press Start to keep watching.");
     updateButtons();
+    syncUrl();
 }
 
 function updateButtons() {
@@ -545,9 +732,10 @@ async function playCurrent() {
     state.playing = false;
     const movie = state.queue[state.index];
     showMovieInfo(movie);
+    syncUrl();
     setStatus(state.mode === "running"
         ? `Trailer ${state.index + 1} of ${state.queue.length}`
-        : "Search result");
+        : (state.shared ? "Shared trailer" : "Search result"));
     const details = await movieDetails(movie);
     if (run !== state.run || play !== state.play) return;
     if (details) showMovieDetails(details);
@@ -602,6 +790,7 @@ function onTrailerEnded() {
         state.queue = [];
         setStatus("Done. Press Start for more.");
         updateButtons();
+        syncUrl();
     }
 }
 
@@ -759,6 +948,7 @@ async function searchSubmit() {
             return;
         }
         state.run++;
+        state.shared = false;
         state.mode = "single";
         state.appliedKey = null;
         state.queue = [response.results[0]];
@@ -835,6 +1025,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         updateFilterSummary();
         saveFilters();
+        syncUrl();
     });
     $id("startBtn").addEventListener("click", start);
     $id("stopBtn").addEventListener("click", () => stop());
@@ -852,6 +1043,7 @@ document.addEventListener("DOMContentLoaded", () => {
         track("filters_reset");
         resetFilters();
     });
+    $id("shareBtn").addEventListener("click", share);
     $id("clearSeenBtn").addEventListener("click", () => {
         track("seen_history_cleared");
         clearSeen();
