@@ -991,8 +991,6 @@ function loadPoster(movie) {
 
 /* ---------- Title search ---------- */
 
-/* ---------- Title search ---------- */
-
 // Words people paste from YouTube titles that aren't part of the movie's name.
 // The first set is never in a title; the second sometimes is ("Final Destination",
 // "Scary Movie"), so it's only dropped if the first try finds nothing.
@@ -1004,7 +1002,7 @@ function normalizeTitle(text) {
         .toLowerCase()
         .normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
         .replace(/&/g, " and ")
-        .replace(/[^a-z0-9]+/g, " ")
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
         .trim();
 }
 
@@ -1012,11 +1010,13 @@ function normalizeTitle(text) {
 //   -> { text: "Godzilla x Kong Supernova", looser: "...", year: "2027" }
 function cleanSearch(query) {
     let text = query.replace(/[|–—:]/g, " ");
+    // "(2027)" is a release year. A bare year might be the title ("1917", "Blade Runner 2049"),
+    // so it stays in the text and is only tried as a year if the full title finds nothing.
     let year = "";
-    const yearMatch = text.match(/\(?\b(19[2-9]\d|20[0-4]\d)\b\)?/);
-    if (yearMatch && text.replace(yearMatch[0], "").trim()) { // "1917" alone is a title, not a year
-        year = yearMatch[1];
-        text = text.replace(yearMatch[0], " ");
+    const paren = text.match(/\((19[2-9]\d|20[0-4]\d)\)/);
+    if (paren) {
+        year = paren[1];
+        text = text.replace(paren[0], " ");
     }
     const tidy = (t) => t.replace(/[()[\]{}"'!?.,]/g, " ").replace(/(^|\s)[-/]+(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
     text = tidy(text
@@ -1025,12 +1025,19 @@ function cleanSearch(query) {
         .replace(/#\s*\d+/g, " ")
         .replace(SEARCH_NOISE, " "));
     const looser = tidy(text.replace(SEARCH_NOISE_MORE, " "));
-    return { text: text || query.trim(), looser, year };
+    let bare = "";
+    const trailingYear = text.match(/^(.+?)\s+(19[2-9]\d|20[0-4]\d)$/);
+    if (!year && trailingYear) {
+        bare = trailingYear[1];
+        year = trailingYear[2];
+    }
+    return { text: text || query.trim(), looser, year, bare };
 }
 
 // Pick the movie the person meant from TMDB's results
 function bestMatch(results, text) {
     const wanted = normalizeTitle(text);
+    if (!wanted) return results[0];
     const words = wanted.split(" ").filter(Boolean);
     const titleOf = (m) => normalizeTitle(m.title);
     const exact = results.filter((m) => titleOf(m) === wanted || normalizeTitle(m.original_title) === wanted);
@@ -1051,13 +1058,18 @@ function bestMatch(results, text) {
 
 // Try the cleaned title, then looser versions, until TMDB finds something
 async function searchMovie(query) {
-    const { text, looser, year } = cleanSearch(query);
+    const { text, looser, year, bare } = cleanSearch(query);
     const attempts = [];
     const add = (q, y) => {
         if (q && !attempts.some((a) => a.q === q && a.y === y)) attempts.push({ q, y });
     };
-    add(text, year);
-    add(text, "");
+    if (bare) {
+        add(text, ""); // "Blade Runner 2049" is a title
+        add(bare, year); // "Godzilla x Kong Supernova 2027" is a title plus its year
+    } else {
+        add(text, year);
+        add(text, "");
+    }
     add(looser, "");
     // Still nothing: drop words from the end ("dune part two extended cut" -> "dune part two")
     const words = (looser || text).split(" ");
