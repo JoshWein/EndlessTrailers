@@ -18,7 +18,10 @@ function initYoutube(apiKey) {
 
 // Resolves to the first embeddable video id YouTube finds for the query. null means
 // YouTube answered with nothing; undefined means the search couldn't run (no key, error).
+let g_youtubeSearchOff = false; // quota used up or key refused: stop asking this visit
+
 async function youtubeSearch(q) {
+    if (g_youtubeSearchOff) return null;
     const key = await Promise.race([g_youtubeKey, new Promise((r) => setTimeout(() => r(null), 8000))]);
     if (!key) return undefined;
     const params = new URLSearchParams({
@@ -28,6 +31,10 @@ async function youtubeSearch(q) {
         const res = await fetch("https://www.googleapis.com/youtube/v3/search?" + params);
         if (!res.ok) {
             console.error("YouTube search returned", res.status);
+            if (res.status === 403 || res.status === 429) {
+                g_youtubeSearchOff = true;
+                return null;
+            }
             return undefined;
         }
         const data = await res.json();
