@@ -1,60 +1,42 @@
 /**
  * YouTube Data/Player API code.
- * The Data API is only a fallback now: trailers come from TMDB's video list first.
+ * The Data API search is only a fallback: trailers come from TMDB's video list first.
  */
-let g_youtubeSearchReady = false;
 let player = null;
 let g_playerReady = false;
 let g_pendingVideoId = null;
 let g_pendingCue = false;
 
-let g_youtubeKey = null;
-let g_gapiLoaded = false;
+// The YouTube Data API key comes from Remote Config, which can arrive after a search or
+// shared link has already started, so searches wait for it (briefly).
+let g_resolveYoutubeKey;
+const g_youtubeKey = new Promise((resolve) => { g_resolveYoutubeKey = resolve; });
 
-// The key (from Remote Config) and the async gapi script can arrive in either order.
 function initYoutube(apiKey) {
-    if (apiKey && apiKey !== "not_set") {
-        g_youtubeKey = apiKey;
-    }
-    startYoutubeClient();
+    g_resolveYoutubeKey(apiKey && apiKey !== "not_set" ? apiKey : null);
 }
 
-function onGapiLoad() {
-    g_gapiLoaded = true;
-    startYoutubeClient();
-}
-
-function startYoutubeClient() {
-    if (g_youtubeSearchReady || !g_youtubeKey || !g_gapiLoaded || !window.gapi) {
-        return;
-    }
-    const apiKey = g_youtubeKey;
-    g_youtubeKey = null; // start once
-    gapi.load("client", () => {
-        gapi.client.setApiKey(apiKey);
-        gapi.client.load("youtube", "v3", () => {
-            g_youtubeSearchReady = true;
-        });
+// Resolves to the first embeddable video id YouTube finds for the query. null means
+// YouTube answered with nothing; undefined means the search couldn't run (no key, error).
+async function youtubeSearch(q) {
+    const key = await Promise.race([g_youtubeKey, new Promise((r) => setTimeout(() => r(null), 8000))]);
+    if (!key) return undefined;
+    const params = new URLSearchParams({
+        q, key, part: "snippet", type: "video", videoEmbeddable: "true", maxResults: "1",
     });
-}
-
-// Resolves to the first video id YouTube finds for the query, or null.
-function youtubeSearch(q) {
-    if (!g_youtubeSearchReady) {
-        return Promise.resolve(null);
+    try {
+        const res = await fetch("https://www.googleapis.com/youtube/v3/search?" + params);
+        if (!res.ok) {
+            console.error("YouTube search returned", res.status);
+            return undefined;
+        }
+        const data = await res.json();
+        const item = data.items && data.items[0];
+        return item && item.id ? item.id.videoId : null;
+    } catch (err) {
+        console.error(err);
+        return undefined;
     }
-    return new Promise((resolve) => {
-        gapi.client.youtube.search.list({
-            q,
-            part: "snippet",
-            type: "video",
-            videoEmbeddable: "true",
-            maxResults: 1,
-        }).execute((response) => {
-            const item = response && response.items && response.items[0];
-            resolve(item ? item.id.videoId : null);
-        });
-    });
 }
 
 function onYouTubeIframeAPIReady() {
