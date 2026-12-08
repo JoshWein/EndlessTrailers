@@ -1107,7 +1107,9 @@ function bestMatch(results, text) {
     const titleOf = (m) => normalizeTitle(m.title);
     // "minecraft movie" is "A Minecraft Movie"; leading articles don't count
     const bare = (t) => t.replace(/^(the|a|an) /, "");
-    const exact = results.filter((m) => bare(titleOf(m)) === bare(wanted) || bare(normalizeTitle(m.original_title)) === bare(wanted));
+    const strict = results.filter((m) => titleOf(m) === wanted || normalizeTitle(m.original_title) === wanted);
+    const exact = strict.length ? strict
+        : results.filter((m) => bare(titleOf(m)) === bare(wanted) || bare(normalizeTitle(m.original_title)) === bare(wanted));
     if (exact.length) return exact.sort((a, b) => (b.popularity || 0) - (a.popularity || 0))[0];
     // Every word in the title: among those, the newest one with real interest
     // ("godzilla x kong" -> the upcoming sequel, not the 2024 one)
