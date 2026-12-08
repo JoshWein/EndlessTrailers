@@ -869,14 +869,26 @@ async function movieDetails(movie) {
 }
 
 // TMDB lists each movie's YouTube videos, so most trailers need no YouTube search at all.
+// Newest official trailer first: TMDB lists videos in no useful order, so the first
+// "Trailer" is often an old teaser. Rank by kind, then by publish date (newest wins).
+function pickTrailer(videos) {
+    const youtube = (videos || []).filter((v) => v.site === "YouTube" && v.key);
+    const kind = (v) => (v.type === "Trailer" ? 0 : v.type === "Teaser" ? 1 : 3);
+    const candidates = youtube.filter((v) => kind(v) < 3);
+    if (candidates.length === 0) return null;
+    const time = (v) => Date.parse(v.published_at || "") || 0;
+    const official = candidates.filter((v) => v.official);
+    const pool = official.length ? official : candidates;
+    // Newest official trailer or teaser; a newer teaser only beats a trailer when no trailer
+    // has come out since, which is what "the latest trailer" means for an upcoming movie
+    pool.sort((a, b) => time(b) - time(a) || kind(a) - kind(b));
+    return pool[0].key;
+}
+
 async function findTrailer(movie, details) {
     const results = (details && details.videos && details.videos.results) || [];
-    const youtube = results.filter((v) => v.site === "YouTube");
-    const rank = (v) => (v.type === "Trailer" ? 0 : v.type === "Teaser" ? 2 : 4) + (v.official ? 0 : 1);
-    youtube.sort((a, b) => rank(a) - rank(b));
-    if (youtube.length && rank(youtube[0]) < 4) {
-        return youtube[0].key;
-    }
+    const key = pickTrailer(results);
+    if (key) return key;
     const year = (movie.release_date || "").slice(0, 4);
     return youtubeSearch(`${movie.title} ${year} trailer`);
 }
@@ -979,6 +991,101 @@ function loadPoster(movie) {
 
 /* ---------- Title search ---------- */
 
+// Words people paste from YouTube titles that aren't part of the movie's name.
+// The first set is never in a title; the second sometimes is ("Final Destination",
+// "Scary Movie"), so it's only dropped if the first try finds nothing.
+const SEARCH_NOISE = /\b(official|teasers?|trailers?|hd|uhd|4k|1080p)\b/gi;
+const SEARCH_NOISE_MORE = /\b(final|imax|exclusive|international|red\s*band|tv\s*spot|spot|clip|first\s*look|sneak\s*peek|full|movie|film|watch|reaction|review|new)\b/gi;
+
+function normalizeTitle(text) {
+    return (text || "")
+        .toLowerCase()
+        .normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+        .replace(/&/g, " and ")
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
+        .trim();
+}
+
+// "Godzilla x Kong: Supernova – Official Teaser Trailer #2 (2027) HD"
+//   -> { text: "Godzilla x Kong Supernova", looser: "...", year: "2027" }
+function cleanSearch(query) {
+    let text = query.replace(/[|–—:]/g, " ");
+    // "(2027)" is a release year. A bare year might be the title ("1917", "Blade Runner 2049"),
+    // so it stays in the text and is only tried as a year if the full title finds nothing.
+    let year = "";
+    const paren = text.match(/\((19[2-9]\d|20[0-4]\d)\)/);
+    if (paren) {
+        year = paren[1];
+        text = text.replace(paren[0], " ");
+    }
+    const tidy = (t) => t.replace(/[()[\]{}"'!?.,]/g, " ").replace(/(^|\s)[-/]+(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+    text = tidy(text
+        .replace(/\b(final|new|first|second|third|main|extended|international|red\s*band)\s+(official\s+)?(trailer|teaser)s?\b/gi, " ")
+        .replace(/\b(trailer|teaser)\s*(no\.?\s*)?\d+\b/gi, " ")
+        .replace(/#\s*\d+/g, " ")
+        .replace(SEARCH_NOISE, " "));
+    const looser = tidy(text.replace(SEARCH_NOISE_MORE, " "));
+    let bare = "";
+    const trailingYear = text.match(/^(.+?)\s+(19[2-9]\d|20[0-4]\d)$/);
+    if (!year && trailingYear) {
+        bare = trailingYear[1];
+        year = trailingYear[2];
+    }
+    return { text: text || query.trim(), looser, year, bare };
+}
+
+// Pick the movie the person meant from TMDB's results
+function bestMatch(results, text) {
+    const wanted = normalizeTitle(text);
+    if (!wanted) return results[0];
+    const words = wanted.split(" ").filter(Boolean);
+    const titleOf = (m) => normalizeTitle(m.title);
+    const exact = results.filter((m) => titleOf(m) === wanted || normalizeTitle(m.original_title) === wanted);
+    if (exact.length) return exact.sort((a, b) => (b.popularity || 0) - (a.popularity || 0))[0];
+    // Every word in the title: among those, the newest one with real interest
+    // ("godzilla x kong" -> the upcoming sequel, not the 2024 one)
+    const full = results.filter((m) => {
+        const t = ` ${titleOf(m)} `;
+        return words.every((w) => t.includes(` ${w} `));
+    });
+    if (full.length) {
+        const top = Math.max(...full.map((m) => m.popularity || 0));
+        const known = full.filter((m) => (m.popularity || 0) >= top * 0.15);
+        return known.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || ""))[0];
+    }
+    return results[0];
+}
+
+// Try the cleaned title, then looser versions, until TMDB finds something
+async function searchMovie(query) {
+    const { text, looser, year, bare } = cleanSearch(query);
+    const attempts = [];
+    const add = (q, y) => {
+        if (q && !attempts.some((a) => a.q === q && a.y === y)) attempts.push({ q, y });
+    };
+    if (bare) {
+        add(text, ""); // "Blade Runner 2049" is a title
+        add(bare, year); // "Godzilla x Kong Supernova 2027" is a title plus its year
+    } else {
+        add(text, year);
+        add(text, "");
+    }
+    add(looser, "");
+    // Still nothing: drop words from the end ("dune part two extended cut" -> "dune part two")
+    const words = (looser || text).split(" ");
+    for (let n = words.length - 1; n >= 2 && attempts.length < 6; n--) {
+        add(words.slice(0, n).join(" "), "");
+    }
+    add(query.trim(), "");
+    for (const { q, y } of attempts) {
+        const params = { query: q, include_adult: "false" };
+        if (y) params.year = y;
+        const { results } = await tmdb("/search/movie", params);
+        if (results && results.length) return bestMatch(results, q);
+    }
+    return null;
+}
+
 async function searchSubmit() {
     const query = $id("searchText").value.trim();
     if (!query) return;
@@ -986,9 +1093,9 @@ async function searchSubmit() {
     setError("");
     try {
         track("search", { search_term: query });
-        const response = await tmdb("/search/movie", { query });
+        const movie = await searchMovie(query);
         if (run !== state.run) return; // Start or Stop was pressed meanwhile
-        if (response.results.length === 0) {
+        if (!movie) {
             setError(`No movie found for "${query}".`);
             return;
         }
@@ -997,7 +1104,7 @@ async function searchSubmit() {
         state.sharedMovie = null;
         state.mode = "single";
         state.appliedKey = null;
-        state.queue = [response.results[0]];
+        state.queue = [movie];
         state.index = 0;
         state.misses = 0;
         updateButtons();
