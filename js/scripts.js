@@ -869,19 +869,27 @@ async function movieDetails(movie) {
 }
 
 // TMDB lists each movie's YouTube videos, so most trailers need no YouTube search at all.
-// Newest official trailer first: TMDB lists videos in no useful order, so the first
-// "Trailer" is often an old teaser. Rank by kind, then by publish date (newest wins).
+// Studios post short clips like "Teaser trailer tomorrow" or "Trailer drops Friday" and
+// TMDB files them as teasers. They aren't trailers, so they never get picked.
+const PROMO_CLIP = /\b(tomorrow|tonight|today|announce(d|ment)?|countdown|drops?|dropping|arrives?|coming (soon|tomorrow|friday|monday|tuesday|wednesday|thursday|saturday|sunday)|on (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|sneak peek|first look|tease|in \d+ (days?|hours?)|date (reveal|announcement))\b/i;
+
+// Best trailer: TMDB lists videos in no useful order. Prefer real trailers over teasers,
+// official uploads over fan ones, and the newest within that.
 function pickTrailer(videos) {
     const youtube = (videos || []).filter((v) => v.site === "YouTube" && v.key);
-    const kind = (v) => (v.type === "Trailer" ? 0 : v.type === "Teaser" ? 1 : 3);
-    const candidates = youtube.filter((v) => kind(v) < 3);
+    const name = (v) => v.name || "";
+    const tier = (v) => {
+        if (v.type !== "Trailer" && v.type !== "Teaser") return 9;
+        if (PROMO_CLIP.test(name(v))) return 9;
+        if (v.type === "Trailer") return 0;
+        return /trailer/i.test(name(v)) ? 1 : 2; // "Official Teaser Trailer" beats a 15-second "Teaser"
+    };
+    const candidates = youtube.filter((v) => tier(v) < 9);
     if (candidates.length === 0) return null;
     const time = (v) => Date.parse(v.published_at || "") || 0;
     const official = candidates.filter((v) => v.official);
     const pool = official.length ? official : candidates;
-    // Newest official trailer or teaser; a newer teaser only beats a trailer when no trailer
-    // has come out since, which is what "the latest trailer" means for an upcoming movie
-    pool.sort((a, b) => time(b) - time(a) || kind(a) - kind(b));
+    pool.sort((a, b) => tier(a) - tier(b) || time(b) - time(a));
     return pool[0].key;
 }
 
@@ -890,7 +898,7 @@ async function findTrailer(movie, details) {
     const key = pickTrailer(results);
     if (key) return key;
     const year = (movie.release_date || "").slice(0, 4);
-    return youtubeSearch(`${movie.title} ${year} trailer`);
+    return youtubeSearch(`${movie.title} ${year} official trailer`);
 }
 
 /* ---------- Movie info ---------- */
