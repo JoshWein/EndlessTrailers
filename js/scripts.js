@@ -891,7 +891,7 @@ function isPromoClip(video, movieTitle) {
 }
 
 // Alternate cuts of a trailer: the main one should win over these
-const TRAILER_VARIANT = /\b(sign language|asl|vertical|audio descri\w*|described|dubbed|subtitled|subs|espa[nñ]ol|spanish|latino|french|german|hindi|1[.:]43|1[.:]90|4k|remaster\w*|anniversary|re-?release)\b/i;
+const TRAILER_VARIANT = /\b(sign language|asl|vertical|captioned|audio descri\w*|described|dubbed|subtitled|subs|espa[nñ]ol|spanish|latino|french|german|hindi|1[.:]43|1[.:]90|4k|remaster\w*|anniversary|re-?release)\b/i;
 
 // Ranks how much a video looks like "the trailer":
 // 0 main trailer, 1 alternate cut of a trailer, 2 a teaser that calls itself one ("Official
@@ -904,7 +904,8 @@ function trailerTier(v, movieTitle) {
     let name = (v.name || "").toLowerCase();
     const title = (movieTitle || "").toLowerCase().trim();
     if (title) name = name.split(title).join(" "); // "The Spanish Princess" isn't a Spanish dub
-    if (v.type === "Trailer") return TRAILER_VARIANT.test(name) ? 1 : 0;
+    // A "Trailer" that doesn't call itself one ("Tickets on Sale Now") is a spot, not the trailer
+    if (v.type === "Trailer") return TRAILER_VARIANT.test(name) || !/\b(trailer|teaser)\b/.test(name) ? 1 : 0;
     if (TRAILER_VARIANT.test(name)) return 3;
     return /\b(trailer|teaser)\b/.test(name) ? 2 : 3;
 }
@@ -1104,7 +1105,11 @@ function bestMatch(results, text) {
     if (!wanted) return results[0];
     const words = wanted.split(" ").filter(Boolean);
     const titleOf = (m) => normalizeTitle(m.title);
-    const exact = results.filter((m) => titleOf(m) === wanted || normalizeTitle(m.original_title) === wanted);
+    // "minecraft movie" is "A Minecraft Movie"; leading articles don't count
+    const bare = (t) => t.replace(/^(the|a|an) /, "");
+    const strict = results.filter((m) => titleOf(m) === wanted || normalizeTitle(m.original_title) === wanted);
+    const exact = strict.length ? strict
+        : results.filter((m) => bare(titleOf(m)) === bare(wanted) || bare(normalizeTitle(m.original_title)) === bare(wanted));
     if (exact.length) return exact.sort((a, b) => (b.popularity || 0) - (a.popularity || 0))[0];
     // Every word in the title: among those, the newest one with real interest
     // ("godzilla x kong" -> the upcoming sequel, not the 2024 one)
