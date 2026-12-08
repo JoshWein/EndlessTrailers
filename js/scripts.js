@@ -869,28 +869,56 @@ async function movieDetails(movie) {
 }
 
 // TMDB lists each movie's YouTube videos, so most trailers need no YouTube search at all.
-// Newest official trailer first: TMDB lists videos in no useful order, so the first
-// "Trailer" is often an old teaser. Rank by kind, then by publish date (newest wins).
-function pickTrailer(videos) {
+// Studios post short clips like "Teaser trailer tomorrow" or "Trailer drops Friday" and
+// TMDB files them as teasers. They aren't trailers, so they're skipped. The keyword has to
+// come straight after "trailer"/"teaser", so "The Tomorrow War – Official Trailer" or
+// "Final Trailer | In Theaters Friday" still count as trailers.
+const DAY = "(?:mon|tues|wednes|thurs|fri|satur|sun)day";
+const PROMO_CLIP = new RegExp(
+    "\\b(?:trailers?|teasers?)\\b\\W+(?:" +
+        "(?:drops?|dropping|arrives?|out|lands?|premieres?|debuts?)\\W+(?:tomorrow|tonight|today|soon|this\\W+week|(?:on\\W+)?" + DAY + ")" +
+        "|coming\\W+(?:tomorrow|tonight|this\\W+week|(?:on\\W+)?" + DAY + ")" +
+        "|tomorrow|tonight|soon|(?:on\\W+)?" + DAY +
+        "|in\\W+\\d+\\W+(?:days?|hours?)" +
+        "|reveal|announcement|countdown" +
+    ")\\b", "i");
+
+function isPromoClip(video, movieTitle) {
+    let name = (video.name || "").toLowerCase();
+    const title = (movieTitle || "").toLowerCase().trim();
+    if (title) name = name.split(title).join(" "); // the movie's own name can't trip it
+    return PROMO_CLIP.test(name);
+}
+
+// Best trailer: TMDB lists videos in no useful order. Prefer real trailers over teasers,
+// official uploads over fan ones, and the newest within that.
+function pickTrailer(videos, movieTitle) {
     const youtube = (videos || []).filter((v) => v.site === "YouTube" && v.key);
-    const kind = (v) => (v.type === "Trailer" ? 0 : v.type === "Teaser" ? 1 : 3);
-    const candidates = youtube.filter((v) => kind(v) < 3);
+    const tier = (v) => {
+        if (v.type !== "Trailer" && v.type !== "Teaser") return 9;
+        if (isPromoClip(v, movieTitle)) return 9;
+        if (v.type === "Trailer") return 0;
+        return /trailer/i.test(v.name || "") ? 1 : 2; // "Official Teaser Trailer" beats a 15-second "Teaser"
+    };
+    const candidates = youtube.filter((v) => tier(v) < 9);
     if (candidates.length === 0) return null;
     const time = (v) => Date.parse(v.published_at || "") || 0;
     const official = candidates.filter((v) => v.official);
     const pool = official.length ? official : candidates;
-    // Newest official trailer or teaser; a newer teaser only beats a trailer when no trailer
-    // has come out since, which is what "the latest trailer" means for an upcoming movie
-    pool.sort((a, b) => time(b) - time(a) || kind(a) - kind(b));
+    pool.sort((a, b) => tier(a) - tier(b) || time(b) - time(a));
+    // A teaser far newer than every trailer is a new campaign (a sequel or re-release): show it
+    const newest = pool.slice().sort((a, b) => time(b) - time(a))[0];
+    const SIX_MONTHS = 182 * 24 * 3600 * 1000;
+    if (time(newest) - time(pool[0]) > SIX_MONTHS) return newest.key;
     return pool[0].key;
 }
 
 async function findTrailer(movie, details) {
     const results = (details && details.videos && details.videos.results) || [];
-    const key = pickTrailer(results);
+    const key = pickTrailer(results, movie.title);
     if (key) return key;
     const year = (movie.release_date || "").slice(0, 4);
-    return youtubeSearch(`${movie.title} ${year} trailer`);
+    return youtubeSearch(`${movie.title} ${year} official trailer`);
 }
 
 /* ---------- Movie info ---------- */
