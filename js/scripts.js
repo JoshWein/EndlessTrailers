@@ -942,18 +942,18 @@ async function youtubeTrailer(movie) {
     if (g_youtubeFallback.has(movie.id)) return g_youtubeFallback.get(movie.id);
     const year = (movie.release_date || "").slice(0, 4);
     const found = await youtubeSearch(`${movie.title} ${year} official trailer`);
-    if (movie.id) g_youtubeFallback.set(movie.id, found);
-    return found;
+    // Remember real answers only, so a search that failed (key not loaded yet) is retried
+    if (movie.id && found !== undefined) g_youtubeFallback.set(movie.id, found);
+    return found || null;
 }
 
 async function findTrailer(movie, details) {
     const results = (details && details.videos && details.videos.results) || [];
     const pick = pickTrailerDetail(results, movie.title);
     if (pick && pick.tier <= 2) return pick.video.key;
-    // Nothing on TMDB that's clearly a trailer. For a movie someone searched for or shared
-    // (often a brand-new trailer TMDB hasn't added yet), ask YouTube first. The endless
-    // stream takes TMDB's best teaser, so it doesn't burn search quota on every movie.
-    if (pick && state.mode !== "single") return pick.video.key;
+    // Nothing on TMDB that's clearly a trailer (often a brand-new trailer TMDB hasn't
+    // added yet, with only social spots like "Now in Production"): ask YouTube.
+    // Each movie is searched at most once per visit, which keeps quota use low.
     const found = await youtubeTrailer(movie);
     return found || (pick ? pick.video.key : null);
 }
