@@ -890,35 +890,56 @@ function isPromoClip(video, movieTitle) {
     return PROMO_CLIP.test(name);
 }
 
+// Alternate cuts of a trailer: the main one should win over these
+const TRAILER_VARIANT = /\b(sign language|asl|vertical|audio descri\w*|described|dubbed|subtitled|subs|espa[nñ]ol|spanish|latino|french|german|hindi|imax|1[.:]43|1[.:]90|4k|remaster\w*|anniversary|re-?release|in imax|tickets|on sale)\b/i;
+
+// Ranks how much a video looks like "the trailer":
+// 0 main trailer, 1 alternate cut of a trailer, 2 teaser named as a trailer ("Official Teaser
+// Trailer"), 3 any other teaser (often a 15-second social spot like "Now in Production"),
+// 9 not a trailer at all.
+function trailerTier(v, movieTitle) {
+    if (v.site !== "YouTube" || !v.key) return 9;
+    if (v.type !== "Trailer" && v.type !== "Teaser") return 9;
+    if (isPromoClip(v, movieTitle)) return 9;
+    const name = v.name || "";
+    if (v.type === "Trailer") return TRAILER_VARIANT.test(name) ? 1 : 0;
+    if (TRAILER_VARIANT.test(name)) return 3;
+    return /trailer/i.test(name) ? 2 : 3;
+}
+
 // Best trailer: TMDB lists videos in no useful order. Prefer real trailers over teasers,
-// official uploads over fan ones, and the newest within that.
-function pickTrailer(videos, movieTitle) {
-    const youtube = (videos || []).filter((v) => v.site === "YouTube" && v.key);
-    const tier = (v) => {
-        if (v.type !== "Trailer" && v.type !== "Teaser") return 9;
-        if (isPromoClip(v, movieTitle)) return 9;
-        if (v.type === "Trailer") return 0;
-        return /trailer/i.test(v.name || "") ? 1 : 2; // "Official Teaser Trailer" beats a 15-second "Teaser"
-    };
-    const candidates = youtube.filter((v) => tier(v) < 9);
+// the main cut over alternates, official uploads over fan ones, and the newest within that.
+function pickTrailerDetail(videos, movieTitle) {
+    const candidates = (videos || []).filter((v) => trailerTier(v, movieTitle) < 9);
     if (candidates.length === 0) return null;
+    const tier = (v) => trailerTier(v, movieTitle);
     const time = (v) => Date.parse(v.published_at || "") || 0;
     const official = candidates.filter((v) => v.official);
     const pool = official.length ? official : candidates;
     pool.sort((a, b) => tier(a) - tier(b) || time(b) - time(a));
-    // A teaser far newer than every trailer is a new campaign (a sequel or re-release): show it
-    const newest = pool.slice().sort((a, b) => time(b) - time(a))[0];
+    let best = pool[0];
+    // A new teaser trailer long after the last trailer is a new campaign (a sequel reusing the
+    // TMDB entry, say): show it. Only for teasers that call themselves trailers.
+    const newerTeaser = pool.filter((v) => tier(v) === 2).sort((a, b) => time(b) - time(a))[0];
     const SIX_MONTHS = 182 * 24 * 3600 * 1000;
-    if (time(newest) - time(pool[0]) > SIX_MONTHS) return newest.key;
-    return pool[0].key;
+    if (newerTeaser && time(newerTeaser) - time(best) > SIX_MONTHS) best = newerTeaser;
+    return { video: best, tier: tier(best) };
+}
+
+function pickTrailer(videos, movieTitle) {
+    const pick = pickTrailerDetail(videos, movieTitle);
+    return pick ? pick.video.key : null;
 }
 
 async function findTrailer(movie, details) {
     const results = (details && details.videos && details.videos.results) || [];
-    const key = pickTrailer(results, movie.title);
-    if (key) return key;
+    const pick = pickTrailerDetail(results, movie.title);
+    if (pick && pick.tier <= 2) return pick.video.key;
+    // Nothing on TMDB that's clearly a trailer yet (often a brand-new trailer TMDB hasn't
+    // added): ask YouTube, and only use TMDB's teaser if YouTube has nothing
     const year = (movie.release_date || "").slice(0, 4);
-    return youtubeSearch(`${movie.title} ${year} official trailer`);
+    const found = await youtubeSearch(`${movie.title} ${year} official trailer`);
+    return found || (pick ? pick.video.key : null);
 }
 
 /* ---------- Movie info ---------- */
