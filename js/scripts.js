@@ -875,13 +875,14 @@ async function movieDetails(movie) {
 // "Final Trailer | In Theaters Friday" still count as trailers.
 const DAY = "(?:mon|tues|wednes|thurs|fri|satur|sun)day";
 const PROMO_CLIP = new RegExp(
-    "\\b(?:trailers?|teasers?)\\b\\W+(?:" +
+    "\\b(?:trailers?|teasers?)\\b(?:\\W+(?:" +
         "(?:drops?|dropping|arrives?|out|lands?|premieres?|debuts?)\\W+(?:tomorrow|tonight|today|soon|this\\W+week|(?:on\\W+)?" + DAY + ")" +
         "|coming\\W+(?:tomorrow|tonight|this\\W+week|(?:on\\W+)?" + DAY + ")" +
         "|tomorrow|tonight|soon|(?:on\\W+)?" + DAY +
         "|in\\W+\\d+\\W+(?:days?|hours?)" +
         "|reveal|announcement|countdown" +
-    ")\\b", "i");
+    // "Trailer Coming Soon", but not a real trailer titled "Official Trailer | Coming Soon"
+    ")|\\s+(?:is\\s+)?coming\\W+soon)\\b", "i");
 
 function isPromoClip(video, movieTitle) {
     let name = (video.name || "").toLowerCase();
