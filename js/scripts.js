@@ -882,7 +882,8 @@ const PROMO_CLIP = new RegExp(
         "|in\\W+\\d+\\W+(?:days?|hours?)" +
         "|reveal|announcement|countdown" +
     // "Trailer Coming Soon", but not a real trailer titled "Official Trailer | Coming Soon"
-    ")|\\s+(?:is\\s+)?coming\\W+soon)\\b", "i");
+    // or "Official Trailer Coming Soon to Theaters" (the movie is coming, not the trailer)
+    ")|\\s+(?:is\\s+)?coming\\W+soon\\b(?!\\W+(?:to|in|on)\\b))\\b", "i");
 
 function isPromoClip(video, movieTitle) {
     let name = (video.name || "").toLowerCase();
